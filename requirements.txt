@@ -1,0 +1,17 @@
+# Dual-Verify 依赖
+
+# LLM SDK（按需安装，未安装的 provider 会 fallback 到 mock）
+openai>=1.0.0
+anthropic>=0.8.0
+
+# 数据处理
+numpy>=1.24.0
+
+# CLI
+typer>=0.9.0; python_version >= "3.10"
+argparse  # stdlib, no install needed
+
+# 可选：更好的中文分词（用于语义相似度）
+# jieba>=0.42.1
+
+# 可选：调用 Ollama 本地模型（兼容 OpenAI 格式，无需额外 SDK）
