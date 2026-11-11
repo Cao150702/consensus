@@ -3,7 +3,6 @@
 > **Two models are better than one.**
 > 双模型交叉验证框架 — 自动比对、检测幻觉、输出置信度评分。
 
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen)](https://github.com/Cao150702/consensus)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/Cao150702/consensus?style=social)](https://github.com/Cao150702/consensus)
@@ -17,17 +16,11 @@
 git clone https://github.com/Cao150702/consensus.git
 cd consensus
 
-# 2. 安装依赖
-pip install -r requirements.txt
+# 2. 显式演示（无需第三方依赖或 API key，不调用真实模型）
+python3 cli.py --mock --json "中国的首都是哪里？"
 
-# 3. Mock 模式（无需 API key，立即可跑）
-python3 -c "
-import asyncio, sys
-sys.path.insert(0,'.')
-from core.comparator import OutputComparator
-c = OutputComparator()
-print('一致性得分:', c.compare('北京是首都', '北京是中国首都'))
-"
+# 3. 真实调用前安装所需 SDK
+pip install -r requirements.txt
 
 # 4. 真实 LLM（设置环境变量后）
 export OPENAI_API_KEY=sk-xxx
@@ -58,7 +51,7 @@ python3 cli.py "简单解释一下量子计算。"
 
 | 模块 | 能力 | 说明 |
 |------|------|------|
-| `DualVerifier` | 双模型编排 | 异步并行调用，自动 fallback 到 mock 模式 |
+| `DualVerifier` | 双模型编排 | 异步并行调用；依赖/调用失败或空回答返回 error，不自动模拟 |
 | `OutputComparator` | 一致性评分 | 精确 + 语义 + 事实，三合一混合策略 |
 | `ConfidenceScorer` | 置信度计算 | 综合一致性 + 风险信号，输出 0~1 分 |
 | `HallucinationDetector` | 幻觉检测 | 数值矛盾 / 绝对化表述 / 无来源主张 / 跨模型事实冲突 |
@@ -101,7 +94,7 @@ python3 cli.py "简单解释一下量子计算。"
      │
      ▼
  VerificationResult
- ├── verdict      （consistent / partial / conflict / risky / error）
+ ├── verdict      （consistent / partial / conflict / risky / error / mock）
  ├── confidence    （0.0 ~ 1.0）
  ├── consistency_score
  ├── risks[]       （检测到的风险详情）
@@ -129,13 +122,18 @@ pip install -r requirements.txt
 pip install openai anthropic
 ```
 
-**无需任何 API key 即可运行 Mock 模式**，方便快速测试和集成验证。
+**显式使用 `--mock` 或 `ModelConfig(provider="mock", model="demo")` 可无需依赖和 API key 运行演示。** 演示结果固定标记 `verdict="mock"`、`metadata.mock=true`，置信度和一致性分数均为 0；它不是一次真实校验。任一侧使用 mock 都不报告真实校验成功。缺少 SDK、初始化/调用失败以及空白或非文本回答返回 `error`；CLI 退出码为 1，输出中不保留 SDK 异常的原始正文。
+
+真实模型之间的一致也不能证明事实正确，分数不是经过校准的真实概率。此项目的规则检测不能代替事实核验或合规、安全审查。
 
 ---
 
 ## 🖥️ CLI 使用
 
 ```bash
+# 离线演示，显式标记 mock
+python3 cli.py --mock --json "1+1=?"
+
 # 基础用法
 python3 cli.py "中国的首都是哪里？"
 
@@ -162,6 +160,8 @@ export ANTHROPIC_API_KEY=sk-ant-xxx
 
 python3 cli.py "你的问题"
 ```
+
+每侧可用 `DV_MODEL_A_KEY` / `DV_MODEL_B_KEY` 单独覆盖凭据；否则按 provider 读取 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 或 `CUSTOM_API_KEY`。自定义兼容端点必须显式配置对应侧的 `DV_MODEL_A_BASE_URL` / `DV_MODEL_B_BASE_URL`，不回退到 OpenAI 默认地址。
 
 ---
 
@@ -202,6 +202,15 @@ asyncio.run(main())
 | Anthropic | `claude-3-5-sonnet`, `claude-3-5-haiku` | 需要 `ANTHROPIC_API_KEY` |
 | Ollama | `llama3`, `qwen2` | 本地运行，无需 API key |
 | Custom | 任意 OpenAI 兼容端点 | 设置 `base_url` 即可 |
+| Mock | `demo` | 仅显式演示，结果不代表真实模型校验 |
+
+## 离线回归检查
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+测试使用标准库及合成 SDK，不读取真实凭据、不访问模型服务。覆盖依赖缺失、调用异常、空回答、取消传播、显式 mock、按 provider 选 key 以及 CLI JSON 和退出码。真实服务、网络故障及 SDK 版本兼容性仍需单独验收。
 
 ---
 

@@ -1,6 +1,6 @@
 # Dual-Verify 依赖
 
-# LLM SDK（按需安装，未安装的 provider 会 fallback 到 mock）
+# LLM SDK（真实调用按需安装；缺少依赖会报错，演示请显式使用 --mock）
 openai>=1.0.0
 anthropic>=0.8.0
 

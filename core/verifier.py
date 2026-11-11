@@ -26,6 +26,7 @@ class Verdict(str, Enum):
     CONFLICT = "conflict"          # 明显冲突，低可信
     RISKY = "risky"               # 检测到风险内容
     ERROR = "error"                # 调用失败
+    MOCK = "mock"                  # 显式演示，不代表真实校验
 
 
 @dataclass
@@ -86,15 +87,33 @@ class DualVerifier:
         t0 = time.time()
         wrapped_prompt = self.custom_prompt_wrapper(prompt) if self.custom_prompt_wrapper else prompt
 
-        # 并行调用
-        results = await asyncio.gather(
-            self.caller_a.call(wrapped_prompt, temperature=self.temperature, **kwargs),
-            self.caller_b.call(wrapped_prompt, temperature=self.temperature, **kwargs),
-            return_exceptions=True,
-        )
+        async def call_one(caller):
+            try:
+                return await caller.call(wrapped_prompt, temperature=self.temperature, **kwargs)
+            except Exception as exc:
+                return exc
 
-        out_a = results[0] if not isinstance(results[0], Exception) else f"[ERROR] {results[0]}"
-        out_b = results[1] if not isinstance(results[1], Exception) else f"[ERROR] {results[1]}"
+        # 普通失败作为结果收集；取消立即传播，同时清理另一侧请求。
+        tasks = [asyncio.create_task(call_one(caller)) for caller in (self.caller_a, self.caller_b)]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        for index, result in enumerate(results):
+            if not isinstance(result, Exception) and (not isinstance(result, str) or not result.strip()):
+                results[index] = ValueError("模型未返回非空文本，无法完成校验。")
+
+        # SDK 异常原文可能带密钥、请求或响应正文，不放进可输出的结果。
+        def output_or_error(result):
+            if isinstance(result, Exception):
+                return f"[ERROR] 模型调用失败（{type(result).__name__}）。"
+            return result
+
+        out_a, out_b = (output_or_error(result) for result in results)
 
         latency_ms = int((time.time() - t0) * 1000)
 
@@ -106,9 +125,23 @@ class DualVerifier:
                 model_a_output=str(out_a),
                 model_b_output=str(out_b),
                 consistency_score=0.0,
-                risks=[{"source": "system", "type": "call_error", "detail": str(results)}],
-                rationale="一个或多个模型调用失败，无法完成校验。",
+                risks=[{"source": "system", "type": "call_error", "detail": f"模型 {label}：{output_or_error(result)}"}
+                       for label, result in zip(("A", "B"), results) if isinstance(result, Exception)],
+                rationale="一个或多个模型调用失败或未返回非空文本，无法完成校验。请检查模型配置、依赖及连接。",
                 latency_ms=latency_ms,
+            )
+
+        if self.caller_a.is_mock or self.caller_b.is_mock:
+            return VerificationResult(
+                verdict=Verdict.MOCK,
+                confidence=0.0,
+                model_a_output=out_a,
+                model_b_output=out_b,
+                consistency_score=0.0,
+                risks=[],
+                rationale="演示模式包含模拟回答，未执行真实的双模型校验。",
+                latency_ms=latency_ms,
+                metadata={"mock": True},
             )
 
         # 一致性比对

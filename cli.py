@@ -16,17 +16,22 @@ from core.verifier import DualVerifier, Verdict
 from models.caller import ModelConfig
 
 
-def build_verifier_from_env() -> DualVerifier:
+def build_verifier_from_env(*, mock: bool = False) -> DualVerifier:
     """从环境变量读取模型配置，零代码启动。"""
     provider_a = os.getenv("DV_MODEL_A_PROVIDER", "openai")
     model_a = os.getenv("DV_MODEL_A_NAME", "gpt-4o-mini")
     provider_b = os.getenv("DV_MODEL_B_PROVIDER", "openai")
     model_b = os.getenv("DV_MODEL_B_NAME", "gpt-4o")
 
-    key_a = os.getenv("DV_MODEL_A_KEY") or os.getenv("OPENAI_API_KEY")
-    key_b = os.getenv("DV_MODEL_B_KEY") or os.getenv("OPENAI_API_KEY")
+    # 由 ModelCaller 按 provider 选择通用 key，避免把 OpenAI key 传给其他服务。
+    key_a = os.getenv("DV_MODEL_A_KEY")
+    key_b = os.getenv("DV_MODEL_B_KEY")
     base_a = os.getenv("DV_MODEL_A_BASE_URL")
     base_b = os.getenv("DV_MODEL_B_BASE_URL")
+
+    if mock:
+        provider_a = provider_b = "mock"
+        model_a = model_b = "demo"
 
     return DualVerifier(
         model_a=ModelConfig(provider=provider_a, model=model_a, api_key=key_a, base_url=base_a),
@@ -43,6 +48,7 @@ def format_result(result: "VerificationResult") -> str:
         Verdict.CONFLICT: "❌",
         Verdict.RISKY: "🚨",
         Verdict.ERROR: "💥",
+        Verdict.MOCK: "🧪",
     }
     emoji = verdict_emoji.get(result.verdict, "❓")
     lines = [
@@ -87,6 +93,7 @@ async def main():
     parser.add_argument("prompt", nargs="?", help="要校验的问题/提示词")
     parser.add_argument("--file", "-f", help="从文件读取 prompt")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
+    parser.add_argument("--mock", action="store_true", help="显式演示模式，不调用真实模型或报告可信度")
     parser.add_argument("--temperature", type=float, default=0.1)
     args = parser.parse_args()
 
@@ -99,7 +106,7 @@ async def main():
         parser.print_help()
         sys.exit(1)
 
-    verifier = build_verifier_from_env()
+    verifier = build_verifier_from_env(mock=args.mock)
     # 覆盖 temperature
     verifier.temperature = args.temperature
 
@@ -113,6 +120,8 @@ async def main():
     else:
         print(format_result(result))
 
+    return 1 if result.verdict == Verdict.ERROR else 0
+
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(asyncio.run(main()))
